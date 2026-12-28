@@ -1,0 +1,8 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# IDE and OS
+.idea/
+*.DotSettings.user
+.DS_Store
