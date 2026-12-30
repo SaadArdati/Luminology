@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Luminology.Core.Map;
 using Luminology.Core.Physics;
 using Luminology.Core.Things;
@@ -59,8 +60,14 @@ public sealed class World
     // Seeds every random choice, so the same seed always gives the same world.
     public required int Seed { get; init; }
 
-    // Every world object and mob on the map, by tile. Beam.Trace reads it.
-    internal SolidIndex Solids { get; } = new();
+    // Every world object on the map, under its Tile. Beam.Trace reads it.
+    internal SolidIndex WorldObjects { get; } = new();
+
+    // Every mob on the map, under the tile of its middle. Beam.Trace reads it.
+    internal SolidIndex Mobs { get; } = new();
+
+    // The next Mob.Serial.
+    private long _nextSerial;
 
     public ulong Tick { get; private set; }
 
@@ -72,13 +79,26 @@ public sealed class World
     /// everything after that through listens.
     public void Add(ISystem system) => system.Prepare(this);
 
-    /// Puts the world object on the map at its Tile, then calls its Prepare. It throws if the
-    /// world object is in a World already.
-    public void Add(WorldObject worldObject) => AddSolid(worldObject);
+    /// Puts the world object on the map at its Tile, calls its Prepare, then emits a
+    /// WorldObjectAddedEvent. It throws if the world object is in a World already.
+    public void Add(WorldObject worldObject)
+    {
+        WorldObjects.Add(worldObject, worldObject.Tile);
+        worldObject.World = this;
+        worldObject.Prepare(this);
+        Emit(new WorldObjectAddedEvent(worldObject));
+    }
 
-    /// Puts the mob on the map at its Tile, then calls its Prepare. It throws if the mob is in
-    /// a World already.
-    public void Add(Mob mob) => AddSolid(mob);
+    /// Puts the mob on the map at its Position, calls its Prepare, then emits a MobAddedEvent.
+    /// It throws if the mob is in a World already.
+    public void Add(Mob mob)
+    {
+        Mobs.Add(mob, mob.Center.Tile);
+        mob.World = this;
+        mob.Serial = _nextSerial++;
+        mob.Prepare(this);
+        Emit(new MobAddedEvent(mob));
+    }
 
     /// Calls the world object's Destroy, removes every listen it made, ticks included, and
     /// takes it off the map. Then it emits a WorldObjectRemovedEvent so everyone who tracks it
@@ -94,6 +114,29 @@ public sealed class World
     {
         RemoveSolid(mob);
         Emit(new MobRemovedEvent(mob));
+    }
+
+    /// The world objects on a tile, newest first.
+    public IEnumerable<WorldObject> WorldObjectsAt(Tile tile)
+    {
+        for (var solid = WorldObjects.NewestAt(tile); solid is not null; solid = solid.Older)
+        {
+            yield return (WorldObject)solid;
+        }
+    }
+
+    /// True if a world object on the tile stops mobs. See WorldObject.IsObstacle.
+    public bool IsBlocked(Tile tile)
+    {
+        for (var solid = WorldObjects.NewestAt(tile); solid is not null; solid = solid.Older)
+        {
+            if (((WorldObject)solid).IsObstacle)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// Moves the clock one tick, and gives every tick listener whose turn it is its turn.
@@ -154,17 +197,12 @@ public sealed class World
     /// were built before the grid or after.
     public void EmitSticky<TEvent>(TEvent e) => _listeners.EmitSticky(e);
 
-    private void AddSolid(Solid solid)
-    {
-        Solids.Add(solid);
-        solid.Prepare(this);
-    }
-
     private void RemoveSolid(Solid solid)
     {
         solid.Destroy(this);
         _tickers.RemoveAll(solid);
         _listeners.RemoveAll(solid);
-        Solids.Remove(solid);
+        solid.Index?.Remove(solid);
+        solid.World = null;
     }
 }

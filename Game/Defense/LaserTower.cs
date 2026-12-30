@@ -9,12 +9,15 @@ using Luminology.Game.Optics;
 namespace Luminology.Game.Defense;
 
 /// Sleeps until a mob steps within Range, then fires at it at FireRate while it has power.
+/// Each shot is a real beam. It can hit another mob that walks in the way, or bounce off a
+/// mirror.
 /// It never scans for enemies, and costs nothing while it sleeps.
 ///
 /// - It ticks only while it has both a target and power. A step or a power change can
 ///   complete the pair, so both call WakeOrSleep.
 /// - It goes back to sleep the moment the target or the power is gone.
-public sealed class LaserTower() : WorldObject(Geometry.Box.Full, new Opaque())
+public sealed class LaserTower()
+    : WorldObject(Geometry.Box.Full, new Opaque(), Turning.Quarter)
 {
     private static readonly Amount SingleShot = Amount.Of(1);
 
@@ -24,7 +27,6 @@ public sealed class LaserTower() : WorldObject(Geometry.Box.Full, new Opaque())
     private World _world = null!;
     private bool _hasPower;
     private Mob? _target;
-    private Tile _targetTile;
     private Amount _charge;
     private bool _firing;
 
@@ -38,6 +40,9 @@ public sealed class LaserTower() : WorldObject(Geometry.Box.Full, new Opaque())
 
     /// Watts.
     public Rate Demand { get; } = Rate.PerSecond(500);
+
+    /// True while the power grid covers its Demand. Without power, it never fires.
+    public bool HasPower => _hasPower;
 
     public override void Prepare(World world)
     {
@@ -81,11 +86,7 @@ public sealed class LaserTower() : WorldObject(Geometry.Box.Full, new Opaque())
             return;
         }
 
-        if (inRange)
-        {
-            _targetTile = step.Tile;
-        }
-        else
+        if (!inRange)
         {
             _target = null;
         }
@@ -138,7 +139,31 @@ public sealed class LaserTower() : WorldObject(Geometry.Box.Full, new Opaque())
         }
 
         // WakeOrSleep stops the ticks the moment the target is gone, so a shot always has one.
-        _world.Emit(_targetTile, new LaserHitEvent(_targetTile, _target!));
+        if (Direction.Toward(Muzzle, _target!.Center) is not { } aim)
+        {
+            return;
+        }
+
+        var beam = Beam.Trace(_world, Muzzle, aim);
+        _world.Emit(new LaserFiredEvent(beam));
+        if (beam.StoppedBy is Mob hit)
+        {
+            _world.Emit(hit.Tile, new LaserHitEvent(hit.Tile, hit));
+        }
+    }
+
+    // Where a shot starts, near the top of the tower and inside its own box. The beam leaves
+    // the box freely, because Opaque lets a beam out.
+    private Point Muzzle
+    {
+        get
+        {
+            var corner = Point.CornerOf(Tile);
+            return new Point(
+                corner.X + Point.PerTile / 2,
+                corner.Y + Point.PerTile * 7 / 8,
+                corner.Z + Point.PerTile / 2);
+        }
     }
 
     // A new target starts from an empty charge, so it never gets an instant shot.

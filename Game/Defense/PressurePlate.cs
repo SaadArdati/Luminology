@@ -8,7 +8,7 @@ using Luminology.Game.Optics;
 namespace Luminology.Game.Defense;
 
 /// Clicks when something steps on its tile. It never ticks. It only reacts.
-public sealed class PressurePlate() : WorldObject(Slab, new Opaque())
+public sealed class PressurePlate() : WorldObject(Slab, new Opaque(), Turning.None)
 {
     // A thin slab on the floor of its tile. A beam at head height flies over it.
     private static readonly Geometry.Box Slab = new(

@@ -1,3 +1,5 @@
+using System;
+
 namespace Luminology.Core.Map;
 
 /// An exact position in the 3D world, finer than a tile. Y is up, like Tile.
@@ -35,4 +37,18 @@ public readonly record struct Point(long X, long Y, long Z)
     /// The low corner of a tile, where its X, Y and Z are smallest.
     public static Point CornerOf(Tile tile) =>
         new(tile.X * PerTile, tile.Y * PerTile, tile.Z * PerTile);
+
+    /// The middle of the floor of a tile, where a mob stands when it is in the middle.
+    public static Point FloorCenterOf(Tile tile) =>
+        new(tile.X * PerTile + PerTile / 2, tile.Y * PerTile, tile.Z * PerTile + PerTile / 2);
+
+    /// The straight distance to another point, in units, rounded down. It is exact, so it is
+    /// the same on every machine.
+    public long DistanceTo(Point other)
+    {
+        var x = (Int128)(other.X - X);
+        var y = (Int128)(other.Y - Y);
+        var z = (Int128)(other.Z - Z);
+        return (long)Direction.SquareRoot(x * x + y * y + z * z);
+    }
 }

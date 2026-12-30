@@ -187,7 +187,7 @@ public readonly record struct Direction(int X, int Y, int Z)
 
     // The whole-number square root, rounded down. The double only gives a first guess. One
     // Newton step and the two loops make the answer exact, so it is the same on every machine.
-    private static Int128 SquareRoot(Int128 value)
+    internal static Int128 SquareRoot(Int128 value)
     {
         if (value < 2)
         {

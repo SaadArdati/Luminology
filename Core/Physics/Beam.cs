@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Luminology.Core.Map;
+using Luminology.Core.Things;
 
 namespace Luminology.Core.Physics;
 
@@ -14,7 +15,8 @@ namespace Luminology.Core.Physics;
 ///
 /// - It starts at a Point, and goes in a Direction.
 /// - It walks from tile to tile, in the order that a straight line passes through them.
-/// - On each tile, it finds where it meets the geometry of each solid, in order along the line.
+/// - On each tile, it finds where it meets each world object and each mob, in order along
+///   the line. A mob can stand on several tiles, and the beam meets it on the right one.
 /// - It asks the Material of each solid it hits to pass, turn or stop the beam.
 /// - After a turn, a new straight line starts at the exact point of the hit, anywhere inside
 ///   the tile.
@@ -28,6 +30,9 @@ public readonly record struct Beam(IReadOnlyList<Point> Points, Solid? StoppedBy
 
     /// How many tiles one straight part of a beam crosses before it fades.
     private const int Range = 256;
+
+    // How many tiles a mob can reach past the tile of its middle, on each axis.
+    private const int MobReach = (int)(Mob.MaxSize / 2 >> Point.UnitBits);
 
     /// Traces a beam from origin in direction. Materials must not move solids while the beam is
     /// on its way.
@@ -45,7 +50,7 @@ public readonly record struct Beam(IReadOnlyList<Point> Points, Solid? StoppedBy
         for (var turn = 0; turn <= MaxTurns; turn++)
         {
             var scaled = direction.Scaled(Direction.Bits);
-            var ending = Follow(world.Solids, origin, scaled, skip, hits);
+            var ending = Follow(world, origin, scaled, skip, hits);
             points.Add(ending.Point);
 
             if (ending.Turn is not { } next)
@@ -69,7 +74,7 @@ public readonly record struct Beam(IReadOnlyList<Point> Points, Solid? StoppedBy
     // never meet that face again, so the skip is exact. Rounding can put the start a hair on
     // the wrong side of the face, and the skip keeps the beam from hitting it twice.
     private static Ending Follow(
-        SolidIndex solids,
+        World world,
         Point origin,
         Direction direction,
         Face? skip,
@@ -83,7 +88,7 @@ public readonly record struct Beam(IReadOnlyList<Point> Points, Solid? StoppedBy
                 walk.Next();
             }
 
-            FindHits(solids, walk, hits);
+            FindHits(world, walk, hits);
             foreach (var hit in hits)
             {
                 if (hit.Face == skip)
@@ -118,19 +123,44 @@ public readonly record struct Beam(IReadOnlyList<Point> Points, Solid? StoppedBy
     }
 
     // Fills hits with every hit on the tile of the walk, from time 0 on, in order.
-    private static void FindHits(SolidIndex solids, GridWalk walk, List<Hit> hits)
+    private static void FindHits(World world, GridWalk walk, List<Hit> hits)
     {
         hits.Clear();
-        for (var solid = solids.NewestAt(walk.Tile); solid is not null; solid = solid.Older)
+        var tile = walk.Tile;
+        var corner = Point.CornerOf(tile);
+        for (var solid = world.WorldObjects.NewestAt(tile); solid is not null; solid = solid.Older)
         {
-            switch (solid.Geometry)
+            switch (((WorldObject)solid).Geometry)
             {
                 case Geometry.Box box:
-                    AddBoxHits(solid, box, walk, hits);
+                    var low = new Point(
+                        corner.X + box.Min.X, corner.Y + box.Min.Y, corner.Z + box.Min.Z);
+                    var high = new Point(
+                        corner.X + box.Max.X, corner.Y + box.Max.Y, corner.Z + box.Max.Z);
+                    AddBoxHits(solid, low, high, walk, hits);
                     break;
                 case Geometry.Pane panel:
                     AddPanelHit(solid, panel, walk, hits);
                     break;
+            }
+        }
+
+        // A mob is under the tile of its middle, and reaches up to MobReach tiles from it on
+        // each axis. So the mobs that can touch this tile are under a tile up to MobReach away.
+        for (var dy = -MobReach; dy <= MobReach; dy++)
+        {
+            for (var dz = -MobReach; dz <= MobReach; dz++)
+            {
+                for (var dx = -MobReach; dx <= MobReach; dx++)
+                {
+                    var under = new Tile(tile.X + dx, tile.Y + dy, tile.Z + dz);
+                    for (var solid = world.Mobs.NewestAt(under); solid is not null;
+                         solid = solid.Older)
+                    {
+                        var mob = (Mob)solid;
+                        AddBoxHits(mob, mob.Min, mob.Max, walk, hits);
+                    }
+                }
             }
         }
 
@@ -156,13 +186,13 @@ public readonly record struct Beam(IReadOnlyList<Point> Points, Solid? StoppedBy
         return a.Order.CompareTo(b.Order);
     }
 
-    // Where the line goes into and out of a box, by the slab method. Along each axis, the line
-    // is between the two sides of the box for one span of time. It is inside the box where all
-    // three spans overlap. It goes in at the latest start, and out at the earliest end.
-    private static void AddBoxHits(Solid solid, Geometry.Box box, GridWalk walk, List<Hit> hits)
+    // Where the line goes into and out of a box from low to high, by the slab method. Along
+    // each axis, the line is between the two sides of the box for one span of time. It is
+    // inside the box where all three spans overlap. It goes in at the latest start, and out at
+    // the earliest end.
+    private static void AddBoxHits(
+        Solid solid, Point low, Point high, GridWalk walk, List<Hit> hits)
     {
-        var corner = Point.CornerOf(walk.Tile);
-
         int? entryAxis = null;
         int? exitAxis = null;
         Int128 entryNumerator = 0;
@@ -171,8 +201,8 @@ public readonly record struct Beam(IReadOnlyList<Point> Points, Solid? StoppedBy
         Int128 exitDenominator = 1;
         for (var axis = 0; axis < 3; axis++)
         {
-            var low = corner[axis] + box.Min[axis];
-            var high = corner[axis] + box.Max[axis];
+            var lowSide = low[axis];
+            var highSide = high[axis];
             var position = walk.Origin[axis];
             var part = walk.Direction[axis];
 
@@ -180,7 +210,7 @@ public readonly record struct Beam(IReadOnlyList<Point> Points, Solid? StoppedBy
             // The high side does not count, like the high border of a tile.
             if (part == 0)
             {
-                if (position < low || position >= high)
+                if (position < lowSide || position >= highSide)
                 {
                     return;
                 }
@@ -189,8 +219,8 @@ public readonly record struct Beam(IReadOnlyList<Point> Points, Solid? StoppedBy
             }
 
             var speed = Math.Abs((long)part);
-            var near = part > 0 ? low : high;
-            var far = part > 0 ? high : low;
+            var near = part > 0 ? lowSide : highSide;
+            var far = part > 0 ? highSide : lowSide;
             var nearNumerator = (near - position) * Math.Sign(part);
             var farNumerator = (far - position) * Math.Sign(part);
 
@@ -224,15 +254,32 @@ public readonly record struct Beam(IReadOnlyList<Point> Points, Solid? StoppedBy
         var into = entryAxis!.Value;
         var intoHighSide = walk.Direction[into] < 0;
         AddBoxFace(
-            solid, into, intoHighSide, entryNumerator, entryDenominator, leaving: false, hits);
+            solid,
+            into,
+            intoHighSide,
+            entryNumerator,
+            entryDenominator,
+            leaving: false,
+            walk,
+            hits);
 
         var outOf = exitAxis!.Value;
         var outOfHighSide = walk.Direction[outOf] > 0;
         AddBoxFace(
-            solid, outOf, outOfHighSide, exitNumerator, exitDenominator, leaving: true, hits);
+            solid,
+            outOf,
+            outOfHighSide,
+            exitNumerator,
+            exitDenominator,
+            leaving: true,
+            walk,
+            hits);
     }
 
-    // Adds a hit on one face of a box, if it comes from time 0 on.
+    // Adds a hit on one face of a box, if the line is in the tile of the walk at that time.
+    // A mob can stand on several tiles, and this keeps each of its hits to one tile. A hit
+    // exactly on a border counts on both sides. Then a material sees it twice, which changes
+    // nothing, because a pass is the only answer that lets the beam get to the second one.
     private static void AddBoxFace(
         Solid solid,
         int axis,
@@ -240,9 +287,10 @@ public readonly record struct Beam(IReadOnlyList<Point> Points, Solid? StoppedBy
         Int128 numerator,
         Int128 denominator,
         bool leaving,
+        GridWalk walk,
         List<Hit> hits)
     {
-        if (numerator < 0)
+        if (!walk.IsInTileAt(numerator, denominator))
         {
             return;
         }

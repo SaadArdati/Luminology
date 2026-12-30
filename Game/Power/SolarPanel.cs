@@ -9,7 +9,8 @@ namespace Luminology.Game.Power;
 
 // Produces PeakOutput in sunlight and nothing otherwise. It tells the grid only when its
 // output changes, and tells the player when the rain starts or stops.
-public sealed class SolarPanel() : WorldObject(Geometry.Box.Full, new Opaque())
+public sealed class SolarPanel()
+    : WorldObject(Geometry.Box.Full, new Opaque(), Turning.Quarter)
 {
     private World _world = null!;
     private Sky _sky;

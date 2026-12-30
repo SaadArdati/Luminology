@@ -6,5 +6,8 @@
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
     <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>
+    <!-- The editor runs Debug builds. Without this, 100,000 mobs take about 14 ms per tick
+         and the sim falls behind. With it, about 2 ms. The debugger shows fewer locals. -->
+    <Optimize>true</Optimize>
   </PropertyGroup>
 </Project>

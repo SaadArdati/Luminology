@@ -3,7 +3,7 @@ using Luminology.Core.Map;
 
 namespace Luminology.Core.Physics;
 
-/// Where a world object or a mob is solid inside its tile. Beam.Trace tests a beam against it
+/// Where a world object is solid inside its tile. Beam.Trace tests a beam against it
 /// exactly, with whole numbers only.
 public abstract class Geometry
 {
@@ -12,9 +12,35 @@ public abstract class Geometry
     {
     }
 
+    // The middle of a tile on X and on Z. Turned turns about the up line through it.
+    private const long Middle = Point.PerTile / 2;
+
+    /// This geometry turned about the up line through the middle of its tile, by a yaw like
+    /// WorldObject.Facing. A box turns by whole quarters only, so that its sides stay along the
+    /// axes.
+    internal abstract Geometry Turned(Angle yaw);
+
+    private static Point TurnedAboutMiddle(Point point, Angle yaw)
+    {
+        var turned = Turn(point with { X = point.X - Middle, Z = point.Z - Middle }, yaw);
+        return turned with { X = turned.X + Middle, Z = turned.Z + Middle };
+    }
+
+    // A yaw turns -Z toward -X, like in Godot. Each product is below 2^51, so a long holds it.
+    // At whole quarters, Sin and Cos are exactly 0 or One, so the turn is exact.
+    private static Point Turn(Point offset, Angle yaw)
+    {
+        long cos = yaw.Cos();
+        long sin = yaw.Sin();
+        return new Point(
+            (offset.X * cos + offset.Z * sin) / Angle.One,
+            offset.Y,
+            (offset.Z * cos - offset.X * sin) / Angle.One);
+    }
+
     /// A box with its sides along the axes, inside its tile. Use it for a full block, a half
-    /// slab, a short building or the hitbox of an enemy. Something taller than a tile puts
-    /// one box on each tile that it fills.
+    /// slab or a short building. Something taller than a tile puts one box on each tile that
+    /// it fills.
     public sealed class Box : Geometry
     {
         /// The whole tile cube.
@@ -39,6 +65,22 @@ public abstract class Geometry
         public Point Min { get; }
 
         public Point Max { get; }
+
+        internal override Geometry Turned(Angle yaw)
+        {
+            if (yaw.Steps % (Angle.PerTurn / 4) != 0)
+            {
+                throw new ArgumentException(
+                    $"A box turns by whole quarters only. It got {yaw.Steps} steps.",
+                    nameof(yaw));
+            }
+
+            var a = TurnedAboutMiddle(Min, yaw);
+            var b = TurnedAboutMiddle(Max, yaw);
+            return new Box(
+                new Point(Math.Min(a.X, b.X), Min.Y, Math.Min(a.Z, b.Z)),
+                new Point(Math.Max(a.X, b.X), Max.Y, Math.Max(a.Z, b.Z)));
+        }
 
         private static bool Fits(long min, long max) =>
             min >= 0 && min < max && max <= Point.PerTile;
@@ -84,6 +126,9 @@ public abstract class Geometry
         /// less than 1/50 of a unit within MaxReach. In return, two panel hits compare inside an
         /// Int128.
         public Direction Normal { get; }
+
+        internal override Geometry Turned(Angle yaw) =>
+            new Pane(TurnedAboutMiddle(Corner, yaw), Turn(EdgeA, yaw), Turn(EdgeB, yaw));
 
         private static void CheckReach(Point point, string name)
         {

@@ -4,35 +4,26 @@ using Luminology.Core.Map;
 
 namespace Luminology.Core.Physics;
 
-/// What a WorldObject and a Mob share. It stands on a tile, beams hit it, and it lives in the
-/// World from World.Add to World.Remove. Game code makes a WorldObject or a Mob, not a Solid.
+/// What a WorldObject and a Mob share. Beams hit it, and it lives in the World from World.Add
+/// to World.Remove. Game code makes a WorldObject or a Mob, not a Solid.
 ///
-/// - Tile is where it stands.
-/// - Geometry is where it is solid inside its tile. A beam at head height misses a short
-///   building, and hits a tower.
-/// - Material is what it does to a beam that hits it. Game code makes the materials.
-///
-/// Change Geometry or Material at any time, for example to swing a flag. A tile can hold many
-/// solids, like a crowd of enemies.
-public abstract class Solid(Geometry geometry, Material material)
+/// Material is what it does to a beam that hits it. Game code makes the materials. Change it
+/// at any time, for example to make a shield reflect.
+public abstract class Solid(Material material)
 {
-    private Tile _tile;
-
-    public required Tile Tile
-    {
-        get => _tile;
-        init => _tile = value;
-    }
-
-    public Geometry Geometry { get; set; } = geometry;
-
     public Material Material { get; set; } = material;
 
-    // The map that this solid is on. It is null before World.Add and after World.Remove.
+    // The index that this solid is in. It is null before World.Add and after World.Remove.
     internal SolidIndex? Index { get; set; }
 
-    // The solids on one tile make a chain, newest first. Each solid knows its neighbors on
-    // both sides, so it leaves its tile without a search, however crowded the tile is.
+    // The tile that the index keeps this solid under.
+    internal Tile FiledAt { get; set; }
+
+    // The World that this solid is in. It is null before World.Add and after World.Remove.
+    internal World? World { get; set; }
+
+    // The solids under one tile make a chain, newest first. Each solid knows its neighbors on
+    // both sides, so it leaves the chain without a search, however crowded the tile is.
     internal Solid? Newer { get; set; }
 
     internal Solid? Older { get; set; }
@@ -46,46 +37,32 @@ public abstract class Solid(Geometry geometry, Material material)
 
     /// Runs once, when World.Remove takes it out. Right after Destroy, every listen it made
     /// goes away, ticks included, and it leaves the map. So Destroy only undoes what the World
-    /// cannot see, like visuals.
+    /// cannot see.
     public virtual void Destroy(World world)
     {
     }
-
-    // Moves the solid to another tile, where it becomes the newest. Mob.MoveTo is the only
-    // caller, because a WorldObject never moves.
-    private protected void Move(Tile tile)
-    {
-        if (Index is null)
-        {
-            throw new InvalidOperationException($"This {GetType().Name} is not in the World.");
-        }
-
-        if (tile == _tile)
-        {
-            return;
-        }
-
-        Index.Unlink(this);
-        _tile = tile;
-        Index.Link(this);
-    }
 }
 
-// Every solid on the map, by tile. World keeps one, and Beam.Trace reads it.
+// Solids by tile. World keeps one for world objects, under their Tile, and one for mobs,
+// under the tile of their middle. Beam.Trace reads both.
 internal sealed class SolidIndex
 {
-    // The newest solid on each tile. The older solids follow it through Solid.Older. A tile
-    // with no solids has no entry.
-    // TODO: one dictionary entry for each tile that holds a solid. Reads and moves stay
-    // O(1) at any size. A map that is mostly full, like solid terrain, uses several times the
-    // memory of one flat array per chunk. Change to arrays per chunk when terrain comes.
-    private readonly Dictionary<Tile, Solid> _newest = [];
+    private const int LayerTiles = 1 << (2 * Chunk.SizeBits);
 
-    public Solid? NewestAt(Tile tile) => _newest.GetValueOrDefault(tile);
+    // The newest solid under each tile, in one flat array for each layer. The older solids
+    // follow it through Solid.Older. Neighbor tiles sit close together in one array. So a
+    // look at 4 neighbors reads a few cache lines, not 4 random spots in a dictionary. A
+    // layer is one tile tall, because mobs walk on few heights and a chunk is mostly air.
+    // TODO: A layer keeps its array after its last solid leaves. Drop empty arrays if wide
+    // wandering ever makes them pile up.
+    private readonly Dictionary<Layer, Solid?[]> _layers = [];
 
-    // Puts the solid on the map. It throws if the solid is in a World already, because a
+    public Solid? NewestAt(Tile tile) =>
+        _layers.TryGetValue(Layer.Of(tile), out var heads) ? heads[Slot(tile)] : null;
+
+    // Puts the solid under the tile. It throws if the solid is in a World already, because a
     // second link would break the chain of its tile.
-    public void Add(Solid solid)
+    public void Add(Solid solid, Tile tile)
     {
         if (solid.Index is not null)
         {
@@ -94,10 +71,11 @@ internal sealed class SolidIndex
         }
 
         solid.Index = this;
+        solid.FiledAt = tile;
         Link(solid);
     }
 
-    // Takes the solid off the map. A solid that is not on this map stays as it is.
+    // Takes the solid out. A solid that is not in this index stays as it is.
     public void Remove(Solid solid)
     {
         if (solid.Index != this)
@@ -109,37 +87,76 @@ internal sealed class SolidIndex
         solid.Index = null;
     }
 
-    // Makes the solid the newest on its tile.
-    public void Link(Solid solid)
+    // Puts the solid under another tile, where it becomes the newest. Nothing happens when
+    // the tile stays the same, which is most moves.
+    public void Move(Solid solid, Tile tile)
     {
-        if (_newest.TryGetValue(solid.Tile, out var older))
+        if (tile == solid.FiledAt)
+        {
+            return;
+        }
+
+        Unlink(solid);
+        solid.FiledAt = tile;
+        Link(solid);
+    }
+
+    // Makes the solid the newest under its tile.
+    private void Link(Solid solid)
+    {
+        var heads = HeadsOf(Layer.Of(solid.FiledAt));
+        var slot = Slot(solid.FiledAt);
+        if (heads[slot] is { } older)
         {
             solid.Older = older;
             older.Newer = solid;
         }
 
-        _newest[solid.Tile] = solid;
+        heads[slot] = solid;
     }
 
     // Takes the solid out of the chain of its tile. Its neighbors join up around it.
-    public void Unlink(Solid solid)
+    private void Unlink(Solid solid)
     {
         if (solid.Newer is not null)
         {
             solid.Newer.Older = solid.Older;
         }
-        else if (solid.Older is not null)
-        {
-            _newest[solid.Tile] = solid.Older;
-        }
         else
         {
-            _newest.Remove(solid.Tile);
+            _layers[Layer.Of(solid.FiledAt)][Slot(solid.FiledAt)] = solid.Older;
         }
 
         solid.Older?.Newer = solid.Newer;
 
         solid.Newer = null;
         solid.Older = null;
+    }
+
+    // The array of a layer, made the first time a solid goes there.
+    private Solid?[] HeadsOf(Layer layer)
+    {
+        if (!_layers.TryGetValue(layer, out var heads))
+        {
+            heads = new Solid?[LayerTiles];
+            _layers[layer] = heads;
+        }
+
+        return heads;
+    }
+
+    // Where a tile is in the array of its layer. The masks keep the low bits, which also
+    // works for negative tiles.
+    private static int Slot(Tile tile)
+    {
+        const int mask = (1 << Chunk.SizeBits) - 1;
+        return ((tile.Z & mask) << Chunk.SizeBits) | (tile.X & mask);
+    }
+
+    // The tiles of one chunk at one height. X and Z count chunks, and Y counts tiles.
+    private readonly record struct Layer(int X, int Y, int Z)
+    {
+        public static Layer Of(Tile tile) =>
+            new(tile.X >> Chunk.SizeBits, tile.Y, tile.Z >> Chunk.SizeBits);
     }
 }

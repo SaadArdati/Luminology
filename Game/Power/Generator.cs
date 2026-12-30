@@ -8,7 +8,8 @@ namespace Luminology.Game.Power;
 
 // Produces a constant output. It has no decisions to make, so it never ticks. It tells its
 // output to every grid that becomes ready, and that is all it ever does.
-public sealed class Generator() : WorldObject(Geometry.Box.Full, new Opaque())
+public sealed class Generator()
+    : WorldObject(Geometry.Box.Full, new Opaque(), Turning.Quarter)
 {
     public required Rate Output { get; init; }
 

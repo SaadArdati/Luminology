@@ -8,6 +8,7 @@ using Luminology.Game.Defense;
 using Luminology.Game.Events;
 using Luminology.Game.Movement;
 using Luminology.Game.Power;
+using Luminology.View;
 
 namespace Luminology;
 
@@ -31,6 +32,9 @@ public partial class Root : Node
     // otherwise a laptop that slept overnight fast-forwards for hours on wake.
     [Export] public double MaxBacklogSeconds { get; set; } = 5.0;
 
+    // How many walkers the Horde spawns. 0 turns it off.
+    [Export] public int HordeSize { get; set; } = 100_000;
+
     public World World { get; } = new() { Seed = 1 };
     public double TimeScale { get; private set; } = 1.0;
     public bool Paused { get; set; }
@@ -47,6 +51,9 @@ public partial class Root : Node
     // World time in sim seconds, smoothed between ticks. World visuals use this instead
     // of delta, so they follow speed, pauses, skips and catch-up.
     public double SimSeconds => (World.Tick + Alpha) / World.TicksPerSecond;
+
+    // Real milliseconds that the sim used in the last frame.
+    public double SimMilliseconds { get; private set; }
 
     private double _accumulator;
     private long _frameStart;
@@ -70,6 +77,9 @@ public partial class Root : Node
 
         World.Listen<AnnouncementEvent>(this, OnAnnouncement);
 
+        // First, so the view hears every thing that joins.
+        AddChild(new WorldView { Root = this });
+
         // A starter world until there is a build menu. Systems and things can join in any
         // order, because sticky events, like the sky and the grid's ready call, also reach
         // whoever listens later.
@@ -79,13 +89,25 @@ public partial class Root : Node
         World.Add(new SolarPanel { Tile = new Tile(0, 0, -4), PeakOutput = Rate.PerSecond(300) });
         World.Add(new LaserTower { Tile = new Tile(0, 0, 0) });
         World.Add(new PressurePlate { Tile = new Tile(-12, 0, 0) });
-        World.Add(new Walker { Tile = new Tile(-30, 0, 0), Destination = new Tile(30, 0, 0) });
+        World.Add(new Walker
+        {
+            Position = Point.FloorCenterOf(new Tile(-30, 0, 0)),
+            Destination = Point.FloorCenterOf(new Tile(30, 0, 0)),
+        });
+
+        // A crowd east of the plate, around the tower, so the tower always has a target.
+        World.Add(new Horde { Count = HordeSize, Center = new Tile(156, 0, 0), Radius = 160 });
     }
 
     public override void _Process(double delta)
     {
         _frameStart = Stopwatch.GetTimestamp();
+        Advance(delta);
+        SimMilliseconds = Stopwatch.GetElapsedTime(_frameStart).TotalMilliseconds;
+    }
 
+    private void Advance(double delta)
+    {
         // Drain the skip queue before normal time, then
         // return to avoid additional ticking past what is desired.
         if (SkipTicksLeft > 0)
