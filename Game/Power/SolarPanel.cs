@@ -1,12 +1,15 @@
-using Luminology.Climate;
+using Luminology.Game.Climate;
 using Luminology.Core;
-using Luminology.Events;
+using Luminology.Core.Physics;
+using Luminology.Core.Things;
+using Luminology.Game.Events;
+using Luminology.Game.Optics;
 
-namespace Luminology.Power;
+namespace Luminology.Game.Power;
 
 // Produces PeakOutput in sunlight and nothing otherwise. It tells the grid only when its
 // output changes, and tells the player when the rain starts or stops.
-public sealed class SolarPanel : IEntity
+public sealed class SolarPanel() : WorldObject(Geometry.Box.Full, new Opaque())
 {
     private World _world = null!;
     private Sky _sky;
@@ -16,7 +19,7 @@ public sealed class SolarPanel : IEntity
     private Rate Output => _sky.HasSunlight ? PeakOutput : Rate.Zero;
 
     // Both events are sticky, so either one may arrive inside its Listen call.
-    public void Prepare(World world)
+    public override void Prepare(World world)
     {
         _world = world;
         _world.Listen<SkyChangedEvent>(this, OnSkyChanged);

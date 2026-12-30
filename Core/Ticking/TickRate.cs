@@ -14,6 +14,6 @@ namespace Luminology.Core.Ticking;
 public enum TickRate
 {
     EveryTick = 1,
-    EverySecond = WorldClock.TicksPerSecond,
-    EveryMinute = WorldClock.TicksPerSecond * 60,
+    EverySecond = World.TicksPerSecond,
+    EveryMinute = World.TicksPerSecond * 60,
 }

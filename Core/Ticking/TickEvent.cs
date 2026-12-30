@@ -8,7 +8,7 @@ namespace Luminology.Core.Ticking;
 /// The number of world ticks since this listener's last turn, or since it started listening
 /// if this is its first turn. It never includes time when it was not listening.
 ///
-/// At EveryMinute, ElapsedTicks is usually 60 * WorldClock.TicksPerSecond, 60 * 64 = 3840.
+/// At EveryMinute, ElapsedTicks is usually 60 * World.TicksPerSecond, 60 * 64 = 3840.
 ///
 /// The first turn is the exception. The listener waits for its slice in the TickSchedule, so
 /// its first turn can come sooner than a full minute after it joins. Its first ElapsedTicks

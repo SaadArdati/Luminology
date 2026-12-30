@@ -43,8 +43,7 @@ namespace Luminology.Core;
 /// - A machine declares one, like Generator.Output, SolarPanel.PeakOutput and
 ///   LaserTower.Demand.
 /// - A producer reports one in a PowerOutputEvent whenever its output changes.
-/// - PowerGrid keeps them added up in Supply and Demand, then turns Supply into energy with
-///   Supply.Over(tick.ElapsedTicks).
+/// - PowerGrid keeps the outputs added up in Supply, and shares Supply among the consumers.
 ///
 /// <summary>
 /// An exact amount per second, such as power in watts. It is a whole number of quanta per
@@ -63,7 +62,7 @@ public readonly record struct Rate
     /// The rate in normal units per second, for the UI. Rate.PerSecond(300) gives 300.
     /// It is exact, because a decimal holds every value a Rate can.
     public decimal UnitsPerSecond =>
-        (decimal)_quantaPerTick * WorldClock.TicksPerSecond / Amount.QuantaPerUnit;
+        (decimal)_quantaPerTick * World.TicksPerSecond / Amount.QuantaPerUnit;
 
     /// How much piles up when this rate flows for some ticks. 300 W over 64 ticks, which is
     /// one second, is exactly 300 J. It is exact for any number of ticks, so pass the
@@ -74,7 +73,7 @@ public readonly record struct Rate
     /// It throws if the value is finer than 0.001 per second, instead of rounding it.
     public static Rate PerSecond(decimal units)
     {
-        var quantaPerTick = units * Amount.QuantaPerUnit / WorldClock.TicksPerSecond;
+        var quantaPerTick = units * Amount.QuantaPerUnit / World.TicksPerSecond;
         if (quantaPerTick != decimal.Truncate(quantaPerTick))
         {
             throw new ArgumentException(

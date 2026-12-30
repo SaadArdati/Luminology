@@ -3,20 +3,9 @@ using System.Text;
 
 namespace Luminology.Core;
 
-/// <summary>Creates random streams for systems.</summary>
-public static class WorldRandom
-{
-    /// <summary>
-    /// A random stream of its own for one system, such as "weather". The same world seed and
-    /// name always give the same numbers. Use a different name for every stream.
-    /// </summary>
-    public static SimRandom CreateRandom(this World world, string stream) =>
-        new(world.Seed, stream);
-}
-
 /// <summary>
 /// A random stream that gives the same numbers on every machine and every .NET version.
-/// Create one for each system with <see cref="WorldRandom.CreateRandom"/>.
+/// Create one for each system with <see cref="World.CreateRandom"/>.
 /// </summary>
 /// <remarks>
 /// The algorithm is SplitMix64. Its math wraps on purpose, so it runs unchecked.
@@ -56,7 +45,7 @@ public sealed class SimRandom
     }
 
     /// <summary>The next 64 random bits.</summary>
-    public ulong NextUInt64()
+    private ulong NextUInt64()
     {
         unchecked
         {

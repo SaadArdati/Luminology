@@ -1,15 +1,18 @@
 using Luminology.Core;
-using Luminology.Events;
+using Luminology.Core.Physics;
+using Luminology.Core.Things;
+using Luminology.Game.Events;
+using Luminology.Game.Optics;
 
-namespace Luminology.Power;
+namespace Luminology.Game.Power;
 
 // Produces a constant output. It has no decisions to make, so it never ticks. It tells its
 // output to every grid that becomes ready, and that is all it ever does.
-public sealed class Generator : IEntity
+public sealed class Generator() : WorldObject(Geometry.Box.Full, new Opaque())
 {
     public required Rate Output { get; init; }
 
-    public void Prepare(World world)
+    public override void Prepare(World world)
     {
         world.Listen<PowerGridReadyEvent>(
             this,

@@ -34,12 +34,9 @@ namespace Luminology.Core.Ticking;
 ///   every-tick towers.
 /// - The join order picks the slice, so the same world always spreads the same way.
 ///
-/// ONE SIDE EFFECT
+/// One side effect is that a tree in slice 37 waits only until tick 37 for its first turn.
+/// TickEvent explains what that does to the first ElapsedTicks.
 ///
-/// A tree in slice 37 waits until tick 37 for its first turn, not a full minute. That is
-/// why a ticker's first ElapsedTicks can be smaller than its whole interval. Every turn
-/// after that is a full interval.
-/// 
 /// <summary>
 /// Runs every ticker of one TickRate, spread over the interval so that no tick has to run
 /// all of them at once. See the notes above the class for the full story.
@@ -48,13 +45,7 @@ internal sealed class TickSchedule(TickRate tickRate)
 {
     // HOW THE SLICES FILL UP
     //
-    // Example 1, EveryTick. The interval is 1 tick, so there is 1 slice.
-    //   The grid, the weather and two laser towers join.
-    //   _slices[0] = [grid, weather, towerA, towerB]
-    //   tick % 1 is always 0, so slice 0 runs on every tick and all four run every tick.
-    //   Nothing gets spread, and that is fine. They asked for every tick, and they get it.
-    //
-    // Example 2, EverySecond. The interval is 64 ticks, so there are 64 slices.
+    // At EverySecond, the interval is 64 ticks, so there are 64 slices.
     //   66 windmills join, w0 to w65.
     //   _slices[0]  = [w0, w64]   After slice 63, Join went back to slice 0.
     //   _slices[1]  = [w1, w65]
@@ -64,10 +55,7 @@ internal sealed class TickSchedule(TickRate tickRate)
     //   Ticks 0, 64, 128 and so on run slice 0, so w0 and w64 turn once per second.
     //   Ticks 1, 65, 129 and so on run slice 1, and so on.
     //   Every windmill still turns once per second, and no tick turns more than 2.
-    //
-    // Example 3, EveryMinute, with the one million trees from the class notes.
-    //   There are 3840 slices with about 260 trees each.
-    //   Each tick grows its 260 trees, and the minute stutter never happens.
+    //   At EveryTick there is only 1 slice, so every ticker runs on every tick.
     private readonly List<Ticker>[] _slices =
     [
         .. Enumerable
@@ -85,7 +73,7 @@ internal sealed class TickSchedule(TickRate tickRate)
         _nextSlice = (_nextSlice + 1) % _slices.Length;
     }
 
-    /// Runs the slice for this tick, excluding tickers that say they're 'Stopped'.
+    /// Runs the slice for this tick, and skips the tickers that stopped.
     ///
     /// THE TRICK
     ///
@@ -114,17 +102,10 @@ internal sealed class TickSchedule(TickRate tickRate)
     /// - Tick 0. All 1,001,000 run, and a million of them call RemoveListener.
     /// - Tick 1. The loop walks all 1,001,000 one last time, keeps 1,000, and cuts the rest.
     /// - Tick 2 and every tick after. The loop runs 1,000 times. The million sleepers cost
-    ///   nothing until one of them listens again and joins as a brand new ticker.
+    ///   nothing until one of them listens again and joins as a brand-new ticker.
     ///
-    /// So a sleeper costs one extra look per nap, not one per tick. We measured it. With a
-    /// million sleepers, the slice held 1,000 tickers after warm-up, and 6400 steps took
-    /// 144 ms, against 133 ms with no sleepers at all.
-    ///
-    /// WHY NOT REMOVE A TICKER THE MOMENT IT SLEEPS
-    ///
-    /// Taking an item out of the middle of a List shifts everything behind it, and a million
-    /// of those shifts is slow. Dropping dead tickers during the pass that runs the live ones
-    /// anyway costs nothing extra, and cutting the tail with RemoveRange shifts nothing.
+    /// So a sleeper costs one extra look per nap, not one per tick. Removing each sleeper at
+    /// once would shift everything behind it in the List, and a million shifts is slow.
     ///
     /// Nothing joins during a run, so the slice cannot grow while we loop over it.
     public void Run(ulong tick)

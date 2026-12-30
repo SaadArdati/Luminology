@@ -9,16 +9,15 @@ namespace Luminology.Core;
 /// pollution, 4 tons of iron ore. It is the bucket that a Rate fills.
 ///
 /// A Rate says how fast, an Amount says how much. A 300 W solar panel is a Rate. The energy
-/// it has made since sunrise is an Amount. Like a car, where the speedometer is the Rate and
-/// the odometer is the Amount.
+/// it has made since sunrise is an Amount.
 ///
-/// An Amount does not know its unit either. The property name says which, like
-/// PowerGrid.EnergyProduced for joules.
+/// An Amount does not know its unit either. The name of the field says which, like the
+/// charge of a laser tower, in shots.
 ///
 /// HOW YOU GET ONE
 ///
-/// Let a Rate flow for some ticks. rate.Over(tick.ElapsedTicks) gives you the Amount that piled up,
-/// and amounts add together with +. That is how PowerGrid keeps its EnergyProduced total.
+/// Let a Rate flow for some ticks. rate.Over(tick.ElapsedTicks) gives you the Amount that
+/// piled up, and amounts add together with +. That is how a walker moves, tile by tile.
 ///
 /// Or name one directly with Amount.Of, like Amount.Of(1) for one shot. A laser tower charges
 /// its FireRate into an Amount every tick, and fires one shot each time the charge reaches
@@ -50,7 +49,7 @@ public readonly record struct Amount
 {
     /// 64 ticks per second times 1000. It makes a rate of 0.001 per second exactly one
     /// quantum per tick.
-    public const long QuantaPerUnit = WorldClock.TicksPerSecond * 1000L;
+    public const long QuantaPerUnit = World.TicksPerSecond * 1000L;
 
     /// The whole number of quanta. Int128, so totals do not overflow in practice.
     private readonly Int128 _quanta;

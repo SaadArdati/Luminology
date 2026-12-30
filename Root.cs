@@ -1,24 +1,29 @@
 using Godot;
 using System;
 using System.Diagnostics;
-using Luminology.Climate;
+using Luminology.Game.Climate;
 using Luminology.Core;
 using Luminology.Core.Map;
-using Luminology.Defense;
-using Luminology.Events;
-using Luminology.Movement;
-using Luminology.Power;
+using Luminology.Game.Defense;
+using Luminology.Game.Events;
+using Luminology.Game.Movement;
+using Luminology.Game.Power;
 
 namespace Luminology;
 
-// The clock. It never skips or merges ticks, so every speed produces the same world.
-// A slow CPU only makes the sim run behind real time.
+// The clock. It runs every tick, one at a time, even during a Skip, so every speed produces
+// the same world. A slow CPU only makes the sim run behind real time.
 public partial class Root : Node
 {
-    private const double StepSeconds = 1.0 / WorldClock.TicksPerSecond;
+    private const double StepSeconds = 1.0 / World.TicksPerSecond;
+
+    // TimeSpan ticks in one sim tick. 10,000,000 / 64 is exactly 156,250, so Skip divides
+    // without rounding.
+    private const long TimeSpanTicksPerSimTick =
+        TimeSpan.TicksPerSecond / World.TicksPerSecond;
 
     // Real milliseconds per frame the sim may use before the renderer gets the thread back.
-    // ponytail: the sim shares the main thread, so a skip uses at most this much per frame.
+    // TODO: The sim shares the main thread, so a skip uses at most this much per frame.
     // Move World.Step() to a worker thread if skip speed matters more than this.
     [Export] public double TickBudgetMs { get; set; } = 8.0;
 
@@ -41,7 +46,7 @@ public partial class Root : Node
 
     // World time in sim seconds, smoothed between ticks. World visuals use this instead
     // of delta, so they follow speed, pauses, skips and catch-up.
-    public double SimSeconds => (World.Tick + Alpha) / WorldClock.TicksPerSecond;
+    public double SimSeconds => (World.Tick + Alpha) / World.TicksPerSecond;
 
     private double _accumulator;
     private long _frameStart;
@@ -52,9 +57,9 @@ public partial class Root : Node
     public override void _Ready()
     {
         // Godot caps delta at this many physics steps, which hides longer stalls.
-        // As in, if the game stalled/choked for over some Godot-defined time,
+        // As in, if the game stalled/choked for over some Godot-defined time, Godot
+        // won't give you a perfectly accurate delta, it will give you a capped delta.
         //
-        // Godot won't give you a perfectly accurate delta, it will give you a capped delta.
         // This is bad for us because we want to simulate the exact amount of time that
         // has passed, even if it's a lot.
         //
@@ -63,18 +68,18 @@ public partial class Root : Node
         var maxSteps = MaxBacklogSeconds * Engine.PhysicsTicksPerSecond;
         Engine.MaxPhysicsStepsPerFrame = (int)Math.Ceiling(maxSteps);
 
-        World.Listen<AnnouncementEvent>(this, announcement => Show(announcement.Text));
+        World.Listen<AnnouncementEvent>(this, OnAnnouncement);
 
         // A starter world until there is a build menu. Systems and things can join in any
         // order, because sticky events, like the sky and the grid's ready call, also reach
         // whoever listens later.
         World.Add(new PowerGrid());
         World.Add(new Weather());
-        World.Add(new Generator { Output = Rate.PerSecond(1000) });
-        World.Add(new SolarPanel { PeakOutput = Rate.PerSecond(300) });
-        World.Add(new LaserTower { Position = new Tile(0, 0) });
-        World.Add(new PressurePlate { Position = new Tile(-12, 0) });
-        World.Add(new Walker { Start = new Tile(-30, 0), Destination = new Tile(30, 0) });
+        World.Add(new Generator { Tile = new Tile(0, 0, 4), Output = Rate.PerSecond(1000) });
+        World.Add(new SolarPanel { Tile = new Tile(0, 0, -4), PeakOutput = Rate.PerSecond(300) });
+        World.Add(new LaserTower { Tile = new Tile(0, 0, 0) });
+        World.Add(new PressurePlate { Tile = new Tile(-12, 0, 0) });
+        World.Add(new Walker { Tile = new Tile(-30, 0, 0), Destination = new Tile(30, 0, 0) });
     }
 
     public override void _Process(double delta)
@@ -89,8 +94,6 @@ public partial class Root : Node
             return;
         }
 
-        // If the game is not paused, we accumulate real time scaled by TimeScale.
-        // If the game is paused, we do not accumulate time.
         if (!Paused)
         {
             _accumulator += delta * TimeScale;
@@ -100,9 +103,8 @@ public partial class Root : Node
         var maxBacklog = Math.Max(MaxBacklogSeconds * TimeScale, StepSeconds);
         _accumulator = Math.Min(_accumulator, maxBacklog);
 
-        // If we accumulated more than one tick over budget, we try to simulate as many ticks
-        // as needed to catch up, but we stop if we run out of frame budget. This keeps the sim from
-        // running too far behind, which would make the game feel unresponsive.
+        // Run the ticks that are due until the frame budget runs out. The rest wait for the
+        // next frame, so frames stay smooth while the sim catches up.
         while (_accumulator >= StepSeconds && HasFrameBudget)
         {
             World.Step();
@@ -115,19 +117,14 @@ public partial class Root : Node
     {
         ArgumentOutOfRangeException.ThrowIfNegative(duration.Ticks);
 
-        Int128 durationTicks = duration.Ticks;
-        var simTicks = durationTicks * WorldClock.TicksPerSecond / TimeSpan.TicksPerSecond;
-
-        // On the next _Process, RunSkip() will run this many ticks as fast as the CPU allows
-        // under the frame budget. The sim will pause normal time until this reaches zero.
-        SkipTicksLeft += (ulong)simTicks;
+        SkipTicksLeft += (ulong)(duration.Ticks / TimeSpanTicksPerSimTick);
     }
 
     public void SetSpeed(double multiplier) => TimeScale = Math.Max(0.0, multiplier);
 
-    // ponytail: prints to the console. Group repeated messages here once there is a real UI,
+    // TODO: Prints to the console. Group repeated messages here once there is a real UI,
     // because a hundred panels send a hundred copies of the same notice.
-    private static void Show(string announcement) => GD.Print(announcement);
+    private static void OnAnnouncement(AnnouncementEvent e) => GD.Print(e.Text);
 
     private void RunSkip()
     {
